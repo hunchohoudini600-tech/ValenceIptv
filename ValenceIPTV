@@ -11,9 +11,23 @@ jobs:
   web-build:
     name: Build & Typecheck Web Bundle
     runs-on: ubuntu-latest
+    outputs:
+      project_dir: ${{ steps.locate.outputs.dir }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Locate package.json
+        id: locate
+        run: |
+          PKG_PATH=$(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+          if [ -z "$PKG_PATH" ]; then
+            echo "ERROR: package.json was not found in this repository. Upload package.json, index.html, vite.config.ts, tsconfig.json, capacitor.config.json, and src/ to your repo."
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$PKG_PATH")
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Found project at: $PROJECT_DIR"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -21,19 +35,22 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: npm install
 
       - name: Typecheck
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: npm run lint
 
       - name: Build production bundle
+        working-directory: ${{ steps.locate.outputs.dir }}
         run: npm run build
 
       - name: Upload web build artifact
         uses: actions/upload-artifact@v4
         with:
           name: valence-iptv-web-dist
-          path: dist/
+          path: ${{ steps.locate.outputs.dir }}/dist/
 
   android-apk:
     name: Build Android APK
@@ -55,22 +72,24 @@ jobs:
           java-version: 21
 
       - name: Install web dependencies & build dist
+        working-directory: ${{ needs.web-build.outputs.project_dir }}
         run: |
           npm install
           npm run build
 
       - name: Package Android project with Capacitor
+        working-directory: ${{ needs.web-build.outputs.project_dir }}
         run: |
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
           npx cap add android
           npx cap sync android
 
       - name: Build Debug APK
-        working-directory: android
+        working-directory: ${{ needs.web-build.outputs.project_dir }}/android
         run: ./gradlew assembleDebug
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: valence-iptv-android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ needs.web-build.outputs.project_dir }}/android/app/build/outputs/apk/debug/app-debug.apk
